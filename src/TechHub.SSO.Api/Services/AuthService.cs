@@ -15,8 +15,19 @@ public enum AuthOutcome
     DuplicateDomain
 }
 
-public record AuthResult(AuthOutcome Outcome, ApplicationUser? User = null, Tenant? Tenant = null)
+public record AuthResult
 {
+    public AuthResult(AuthOutcome outcome, ApplicationUser? user = null, Tenant? tenant = null)
+    {
+        Outcome = outcome;
+        User = user;
+        Tenant = tenant;
+    }
+
+    public AuthOutcome Outcome { get; init; }
+    public ApplicationUser? User { get; init; }
+    public Tenant? Tenant { get; init; }
+
     public bool Succeeded => Outcome == AuthOutcome.Success;
 }
 
@@ -44,20 +55,80 @@ public class AuthService : IAuthService
 
     private readonly SsoDbContext _context;
     private readonly IAuthCache _cache;
+    // Testability: los providers in-memory (usados en tests) no soportan
+    // ExecuteUpdate; se degrada a SELECT+SaveChanges. Los providers reales
+    // (Npgsql/SqlServer) usan el UPDATE directo, más rápido.
+    private readonly bool _supportsExecuteUpdate;
 
     public AuthService(SsoDbContext context, IAuthCache cache)
     {
         _context = context;
         _cache = cache;
+        _supportsExecuteUpdate = context.Database.IsRelational();
     }
 
     private static string TenantStateKey(Guid tenantId) => $"tenant:{tenantId}:state";
 
+    /// <summary>
+    /// UPDATE directo por PK sin change tracking (1 sola ida a BD). En providers no
+    /// relacionales (p.ej. InMemory en tests) se degrada a SELECT + SaveChanges.
+    /// </summary>
+    private Task PersistLoginCountersAsync(Guid userId, int accessFailedCount,
+        DateTime? lockoutEndUtc, DateTime? lastLoginAt)
+    {
+        if (_supportsExecuteUpdate)
+        {
+            return _context.ApplicationUsers
+                .Where(u => u.Id == userId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(u => u.AccessFailedCount, accessFailedCount)
+                    .SetProperty(u => u.LockoutEndUtc, lockoutEndUtc)
+                    .SetProperty(u => u.LastLoginAt, lastLoginAt));
+        }
+
+        return PersistLoginCountersFallbackAsync(userId, accessFailedCount, lockoutEndUtc, lastLoginAt);
+    }
+
+    private async Task PersistLoginCountersFallbackAsync(Guid userId, int accessFailedCount,
+        DateTime? lockoutEndUtc, DateTime? lastLoginAt)
+    {
+        var tracked = await _context.ApplicationUsers.FirstOrDefaultAsync(u => u.Id == userId);
+        if (tracked is null) return;
+        tracked.AccessFailedCount = accessFailedCount;
+        tracked.LockoutEndUtc = lockoutEndUtc;
+        if (lastLoginAt.HasValue) tracked.LastLoginAt = lastLoginAt;
+        await _context.SaveChangesAsync();
+    }
+
+    /// <summary>UPDATE condicionado de plan/trial/activo sin SELECT previo ni tracking.</summary>
+    private async Task<int> UpgradeTenantColumnsAsync(Guid tenantId, PlanType newPlan)
+    {
+        if (_supportsExecuteUpdate)
+        {
+            return await _context.Tenants
+                .Where(t => t.Id == tenantId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(t => t.PlanType, newPlan)
+                    .SetProperty(t => t.TrialEndDate, (DateTime?)null)
+                    .SetProperty(t => t.IsActive, true)); // Un upgrade reactiva un tenant cuyo trial expiró.
+        }
+
+        var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId);
+        if (tenant is null) return 0;
+        tenant.PlanType = newPlan;
+        tenant.TrialEndDate = null;
+        tenant.IsActive = true;
+        return await _context.SaveChangesAsync();
+    }
+
     public async Task<AuthResult> RegisterAsync(string email, string password, string firstName, string lastName, string tenantName, string domain)
     {
         email = NormalizeEmail(email);
+        domain = NormalizeDomain(domain);
 
-        // El dominio del tenant debe ser único en todo el sistema.
+        // El dominio del tenant debe ser único en todo el sistema: se comprueba con un
+        // EXISTS barato ANTES de la transacción para poder distinguirlo de un email
+        // duplicado (el índice único lo garantiza igualmente bajo concurrencia).
         if (await _context.Tenants.AnyAsync(t => t.Domain == domain))
             return new AuthResult(AuthOutcome.DuplicateDomain);
 
@@ -116,13 +187,19 @@ public class AuthService : IAuthService
     {
         email = NormalizeEmail(email);
 
-        // Búsqueda SIEMPRE scoped por tenant: no se asume que el email sea global.
-        var user = await _context.ApplicationUsers
-            .FirstOrDefaultAsync(u => u.Email == email && u.TenantId == tenantId);
+        // Rendimiento: proyección mínima (evita materializar entidades completas con
+        // change tracking). Solo se leen los campos necesarios para la decisión.
+        var snapshot = await _context.ApplicationUsers
+            .AsNoTracking()
+            .Where(u => u.Email == email && u.TenantId == tenantId)
+            .Select(u => new UserSnapshot(
+                u.Id, u.Email, u.PasswordHash, u.FirstName, u.LastName, u.Roles,
+                u.AccessFailedCount, u.LockoutEndUtc))
+            .FirstOrDefaultAsync();
 
         // Anti-enumeración: si el usuario no existe se ejecuta igualmente un hash
         // para igualar el coste temporal y se devuelve el mismo resultado genérico.
-        if (user is null)
+        if (snapshot is null)
         {
             PasswordHasher.Verify(password, PasswordHasher.DummyHash);
             return new AuthResult(AuthOutcome.InvalidCredentials);
@@ -130,54 +207,64 @@ public class AuthService : IAuthService
 
         var now = DateTime.UtcNow;
 
-        if (user.LockoutEndUtc.HasValue && user.LockoutEndUtc.Value > now)
-            return new AuthResult(AuthOutcome.LockedOut, user);
+        if (snapshot.LockoutEndUtc.HasValue && snapshot.LockoutEndUtc.Value > now)
+            return new AuthResult(AuthOutcome.LockedOut, user: snapshot.ToDetachedUser(tenantId));
 
         // El estado del tenant (activo/plan/trial) se lee cacheado: cambia rara vez y
         // se invalida en UpgradeTenantAsync. No se cachean datos sensibles del usuario.
         var cached = await _cache.GetAsync<TenantCacheEntry>(TenantStateKey(tenantId));
         if (cached is null)
         {
-            var dbTenant = await _context.Tenants.FindAsync(tenantId);
+            // Rendimiento: lectura cacheada sin tracking + proyección mínima.
+            var dbTenant = await _context.Tenants
+                .AsNoTracking()
+                .Where(t => t.Id == tenantId)
+                .Select(t => TenantCacheEntry.From(t))
+                .FirstOrDefaultAsync();
             if (dbTenant is null)
-                return new AuthResult(AuthOutcome.TenantDisabled, user);
-            cached = TenantCacheEntry.From(dbTenant);
+                return new AuthResult(AuthOutcome.TenantDisabled, user: snapshot.ToDetachedUser(tenantId));
+            cached = dbTenant;
             await _cache.SetAsync(TenantStateKey(tenantId), cached, TenantCacheTtl);
         }
 
         if (!cached.IsActive)
-            return new AuthResult(AuthOutcome.TenantDisabled, user, cached.ToEntity());
+            return new AuthResult(AuthOutcome.TenantDisabled,
+                user: snapshot.ToDetachedUser(tenantId), tenant: cached.ToEntity());
 
-        if (!PasswordHasher.Verify(password, user.PasswordHash))
+        if (!PasswordHasher.Verify(password, snapshot.PasswordHash))
         {
-            user.AccessFailedCount++;
-            if (user.AccessFailedCount >= MaxFailedAttempts)
-            {
-                user.LockoutEndUtc = now.Add(LockoutDuration);
-                user.AccessFailedCount = 0;
-            }
-            await _context.SaveChangesAsync();
-            return new AuthResult(AuthOutcome.InvalidCredentials, user, cached.ToEntity());
-        }
+            // Persistencia mínima: UPDATE directo por PK (AccessFailedCount + LockoutEndUtc),
+            // sin re-fetch ni change tracking en providers relacionales.
+            var newCount = snapshot.AccessFailedCount + 1;
+            var willLock = newCount >= MaxFailedAttempts;
+            var lockoutUntil = willLock ? now.Add(LockoutDuration) : (DateTime?)null;
 
-        // Éxito: resetear contador y registrar último login.
-        user.AccessFailedCount = 0;
-        user.LockoutEndUtc = null;
-        user.LastLoginAt = now;
+            await PersistLoginCountersAsync(snapshot.Id, willLock ? 0 : newCount, lockoutUntil, lastLoginAt: null);
+
+            return new AuthResult(AuthOutcome.InvalidCredentials,
+                user: snapshot.WithFailedAttempt(tenantId, now, MaxFailedAttempts, LockoutDuration),
+                tenant: cached.ToEntity());
+        }
 
         // Expiración de trial: solo se DESACTIVA el flag de expiración devolviendo
         // el resultado correspondiente; NO se borran datos como efecto colateral del login.
         if (cached.IsTrialExpired(now))
-            return new AuthResult(AuthOutcome.TrialExpired, user, cached.ToEntity());
+            return new AuthResult(AuthOutcome.TrialExpired,
+                user: snapshot.ToDetachedUser(tenantId), tenant: cached.ToEntity());
 
-        await _context.SaveChangesAsync();
-        return new AuthResult(AuthOutcome.Success, user, cached.ToEntity());
+        // Éxito: reseteo de contador + último login en un único UPDATE por PK.
+        await PersistLoginCountersAsync(snapshot.Id, accessFailedCount: 0, lockoutEndUtc: null, lastLoginAt: now);
+
+        return new AuthResult(AuthOutcome.Success,
+            user: snapshot.ToDetachedUser(tenantId, lastLoginAt: now), tenant: cached.ToEntity());
     }
 
     public async Task<ApplicationUser?> GetUserByEmailAsync(string email, Guid tenantId)
     {
         email = NormalizeEmail(email);
+        // Solo lectura: sin overhead de change tracking.
         return await _context.ApplicationUsers
+            .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Email == email && u.TenantId == tenantId);
     }
 
@@ -190,37 +277,77 @@ public class AuthService : IAuthService
     public async Task<(ApplicationUser User, Tenant Tenant)?> ResolveUserByGlobalEmailAsync(string email)
     {
         email = NormalizeEmail(email);
+
+        // Rendimiento: el tenant (rara vez cambia) se sirve desde caché; la consulta
+        // SQL queda como lookup simple por email único, sin JOIN ni change tracking.
         var user = await _context.ApplicationUsers
-            .Include(u => u.Tenant)
+            .AsNoTracking()
             .FirstOrDefaultAsync(u => u.Email == email);
 
-        if (user?.Tenant is null)
+        if (user is null)
             return null;
 
-        return (user, user.Tenant);
+        var key = TenantStateKey(user.TenantId);
+        var entry = await _cache.GetAsync<TenantCacheEntry>(key);
+        if (entry is null)
+        {
+            entry = await _context.Tenants
+                .AsNoTracking()
+                .Where(t => t.Id == user.TenantId)
+                .Select(t => TenantCacheEntry.From(t))
+                .FirstOrDefaultAsync();
+
+            if (entry is null)
+                return null; // Huérfano sin tenant: mismo tratamiento anti-revelación.
+
+            await _cache.SetAsync(key, entry, TenantCacheTtl);
+        }
+
+        return (user, entry.ToEntity());
     }
 
     public async Task<Tenant?> FindTenantByDomainAsync(string domain)
     {
-        domain = domain.Trim().ToLowerInvariant();
+        domain = NormalizeDomain(domain);
         // Caché corto: el selector de tenant se consulta en cada inicio de sesión hosted.
         var key = $"tenant:domain:{domain}";
         var cached = await _cache.GetAsync<TenantCacheEntry>(key);
         if (cached is not null)
             return cached.ToEntity();
 
-        var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Domain == domain);
-        if (tenant is not null)
-            await _cache.SetAsync(key, TenantCacheEntry.From(tenant), TenantCacheTtl);
-        return tenant;
+        var entry = await _context.Tenants
+            .AsNoTracking()
+            .Where(t => t.Domain == domain)
+            .Select(t => TenantCacheEntry.From(t))
+            .FirstOrDefaultAsync();
+
+        if (entry is null)
+            return null;
+
+        await _cache.SetAsync(key, entry, TenantCacheTtl);
+        return entry.ToEntity();
     }
 
-    public Task<bool> IsTrialExpiredAsync(Guid tenantId) =>
-        _context.Tenants.AnyAsync(t =>
-            t.Id == tenantId &&
-            t.PlanType == PlanType.Trial &&
-            t.TrialEndDate != null &&
-            t.TrialEndDate < DateTime.UtcNow);
+    public async Task<bool> IsTrialExpiredAsync(Guid tenantId)
+    {
+        // El estado del trial vive en la caché de tenant (invalidada al hacer upgrade):
+        // evita una ida a BD extra por request que comprueba el trial.
+        var cached = await _cache.GetAsync<TenantCacheEntry>(TenantStateKey(tenantId));
+        if (cached is not null)
+            return cached.IsTrialExpired(DateTime.UtcNow);
+
+        var entry = await _context.Tenants
+            .AsNoTracking()
+            .Where(t => t.Id == tenantId)
+            .Select(t => TenantCacheEntry.From(t))
+            .FirstOrDefaultAsync();
+
+        if (entry is null)
+            return true; // Tenant inexistente: tratar como no-autenticable.
+
+        await _cache.SetAsync(TenantStateKey(tenantId), entry, TenantCacheTtl);
+        return entry.IsTrialExpired(DateTime.UtcNow);
+    }
 
     public async Task<bool> UpgradeTenantAsync(Guid tenantId, PlanType newPlan)
     {
@@ -228,14 +355,11 @@ public class AuthService : IAuthService
         if (newPlan == PlanType.Trial)
             return false;
 
-        var tenant = await _context.Tenants.FindAsync(tenantId);
-        if (tenant is null)
-            return false;
+        // Rendimiento: UPDATE condicionado directo (sin SELECT previo ni change tracking).
+        var updated = await UpgradeTenantColumnsAsync(tenantId, newPlan);
 
-        tenant.PlanType = newPlan;
-        tenant.TrialEndDate = null;
-        tenant.IsActive = true; // Un upgrade reactiva un tenant cuyo trial expiró.
-        await _context.SaveChangesAsync();
+        if (updated == 0)
+            return false;
 
         // Invalidar caché para que el nuevo estado se refleje de inmediato.
         await _cache.RemoveAsync(TenantStateKey(tenantId));
@@ -244,6 +368,50 @@ public class AuthService : IAuthService
 
     private static string NormalizeEmail(string email) =>
         email.Trim().ToLowerInvariant();
+
+    private static string NormalizeDomain(string domain) =>
+        domain.Trim().ToLowerInvariant();
+}
+
+/// <summary>
+/// Proyección mínima de usuario para la validación de credenciales: solo lectura
+/// sin change tracking; las escrituras posteriores se hacen con ExecuteUpdateAsync.
+/// </summary>
+public sealed record UserSnapshot(
+    Guid Id,
+    string Email,
+    string PasswordHash,
+    string FirstName,
+    string LastName,
+    string Roles,
+    int AccessFailedCount,
+    DateTime? LockoutEndUtc)
+{
+    /// <summary>Entidad detached (solo lectura) lista para el pipeline de claims.</summary>
+    public ApplicationUser ToDetachedUser(Guid tenantId, DateTime? lastLoginAt = null) => new()
+    {
+        Id = Id,
+        Email = Email,
+        FirstName = FirstName,
+        LastName = LastName,
+        Roles = Roles,
+        TenantId = tenantId,
+        AccessFailedCount = AccessFailedCount,
+        LockoutEndUtc = LockoutEndUtc,
+        LastLoginAt = lastLoginAt
+    };
+
+    /// <summary>Refleja en el objeto devuelto el intento fallido persistido vía ExecuteUpdate.</summary>
+    public ApplicationUser WithFailedAttempt(Guid tenantId, DateTime now,
+        int maxFailedAttempts, TimeSpan lockoutDuration)
+    {
+        var newCount = AccessFailedCount + 1;
+        var willLock = newCount >= maxFailedAttempts;
+        var user = ToDetachedUser(tenantId);
+        user.AccessFailedCount = willLock ? 0 : newCount;
+        user.LockoutEndUtc = willLock ? now.Add(lockoutDuration) : null;
+        return user;
+    }
 }
 
 /// <summary>

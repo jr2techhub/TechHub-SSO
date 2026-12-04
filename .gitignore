@@ -1,3 +1,9 @@
-# .NET build artifacts
 bin/
 obj/
+*.dll
+*.exe
+*.pdb
+*.cache
+.vs/
+*.user
+*.suo
