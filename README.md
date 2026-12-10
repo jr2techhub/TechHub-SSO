@@ -6,12 +6,12 @@ Servidor de Identidad Centralizado (Single Sign-On - SSO) para el ecosistema Tec
 
 ## Descripción
 
-Este proyecto implementa un servidor de identidad basado en **OpenIddict** y **.NET 10** que proporciona autenticación centralizada para todos los productos del ecosistema TechHub (ERP-Lite, MarketScraper, etc.).
+Este proyecto implementa un servidor de identidad basado en **OpenIddict** y **.NET 9** que proporciona autenticación centralizada para todos los productos del ecosistema TechHub (ERP-Lite, MarketScraper, etc.).
 
 ## Características
 
 - ✅ **OAuth2 / OpenID Connect** compatible
-- ✅ **Flujo de Authorization Code** con PKCE
+- ✅ **Flujo de Authorization Code** con PKCE obligatorio
 - ✅ **Gestión Multi-Tenant** con soporte para múltiples organizaciones
 - ✅ **Trial Automático** de 7 días para nuevos registros
 - ✅ **Bloqueo y Limpieza** automática post-trial
@@ -36,15 +36,17 @@ TechHub-SSO/
 
 ### Base de Datos
 
-El sistema usa **SQL Server**. Configura la cadena de conexión en `appsettings.json`:
+El proveedor predeterminado es **PostgreSQL**. Configura la cadena de conexión en `appsettings.json` o mediante `ConnectionStrings__DefaultConnection`:
 
 ```json
 {
   "ConnectionStrings": {
-    "DefaultConnection": "Server=localhost,1433;Database=TechHubIdentityDB;User Id=sa;Password=TuPassword;TrustServerCertificate=True;"
+    "DefaultConnection": "Host=localhost;Port=5432;Database=techhub_sso;Username=techhub;Password=..."
   }
 }
 ```
+
+El formulario común de inicio de sesión vive en el servidor SSO (`/account/login`). El usuario indica el dominio de su organización y sus credenciales; las aplicaciones cliente nunca reciben la contraseña. El SSO resuelve el tenant y completa el flujo OIDC.
 
 ### Ejecución
 
@@ -94,25 +96,7 @@ Para integrar un producto como cliente OIDC:
 
 ### 1. Registrar el cliente en OpenIddict
 
-En `Program.cs` del SSO, agregar:
-
-```csharp
-// Ejemplo para ERP-Lite
-options.AddClient(clientId: "erplite-client",
-    consentType: OpenIddictConstants.ConsentTypes.Implicit,
-    permissions:
-    {
-        OpenIddictConstants.Permissions.Endpoints.Authorization,
-        OpenIddictConstants.Permissions.Endpoints.Token,
-        OpenIddictConstants.Permissions.GrantTypes.AuthorizationCode,
-        OpenIddictConstants.Permissions.ResponseTypes.Code,
-        OpenIddictConstants.Permissions.Scopes.Email,
-        OpenIddictConstants.Permissions.Scopes.Profile,
-        OpenIddictConstants.Permissions.Prefixes.Scope + "erp_access"
-    },
-    redirectUris: new[] { "https://erplite.local/signin-oidc" },
-    postLogoutRedirectUris: new[] { "https://erplite.local/signout-callback-oidc" });
-```
+Registrar cada aplicación cliente en OpenIddict con sus URI de callback exactas y permisos mínimos. La aplicación `techhub-web` de ejemplo se crea en `SsoDbSeeder`; los clientes públicos deben usar Authorization Code + PKCE y no deben incluir un secreto en el navegador.
 
 ### 2. Configurar el cliente
 
@@ -129,6 +113,8 @@ En el `appsettings.json` del producto cliente:
 }
 ```
 
+El cliente redirige al usuario al endpoint `/connect/authorize`. No debe enviar email ni contraseña a endpoints propios del cliente. `POST /api/auth/login` está retirado y devuelve `410 Gone`.
+
 ## Scopes Disponibles
 
 - `openid` - Requerido para OIDC
@@ -140,14 +126,13 @@ En el `appsettings.json` del producto cliente:
 
 ## Seguridad
 
-- **Desarrollo**: Usa certificados de desarrollo auto-firmados
-- **Producción**: Configurar certificados SSL reales en `Program.cs`
-- **Passwords**: Hash con SHA256 (mejorar a BCrypt/Argon2 en producción)
-- **CORS**: Configurado para permitir todos los orígenes en desarrollo (restringir en producción)
+- **Desarrollo**: Usa certificados de desarrollo auto-firmados; HTTP solo está permitido en `DEBUG`.
+- **Producción**: Configurar certificados PEM de firma y cifrado mediante `OpenIddict:SigningCertificate:Path`, `OpenIddict:SigningCertificate:KeyPath`, `OpenIddict:EncryptionCertificate:Path` y `OpenIddict:EncryptionCertificate:KeyPath`. Las claves privadas deben almacenarse fuera del repositorio y protegerse con permisos del sistema o un gestor de secretos.
+- **Passwords**: Hash con PBKDF2-HMAC-SHA512, salt aleatorio y comparación en tiempo constante.
+- **CORS**: Orígenes permitidos mediante `Cors:AllowedOrigins`; configurar explícitamente los dominios de producción.
 
 ## Roadmap
 
-- [ ] Implementar BCrypt para hashing de contraseñas
 - [ ] Agregar MFA (Multi-Factor Authentication)
 - [ ] Panel de administración de tenants
 - [ ] Integración con Google/GitHub Login
@@ -162,8 +147,8 @@ Propietario - TechHub © 2025
 
 **Documentación bilingüe / Bilingual documentation:**
 
-This project implements an Identity Server based on **OpenIddict** and **.NET 10** providing centralized authentication for all TechHub ecosystem products.
+This project implements an Identity Server based on **OpenIddict** and **.NET 9** providing centralized authentication for all TechHub ecosystem products.
 
-New users get a **7-day Trial** automatically. After expiration, accounts are blocked and data cleaned.
+New tenants get a **7-day Trial** automatically. After expiration, authentication is blocked; data is not automatically deleted.
 
-For production use, configure real SSL certificates and strengthen password hashing.
+For production, configure persistent signing and encryption PEM certificates and protect their private keys.

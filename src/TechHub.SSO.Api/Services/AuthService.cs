@@ -56,6 +56,7 @@ public class AuthService : IAuthService
     public async Task<AuthResult> RegisterAsync(string email, string password, string firstName, string lastName, string tenantName, string domain)
     {
         email = NormalizeEmail(email);
+        domain = NormalizeDomain(domain);
 
         // El dominio del tenant debe ser único en todo el sistema.
         if (await _context.Tenants.AnyAsync(t => t.Domain == domain))
@@ -202,7 +203,7 @@ public class AuthService : IAuthService
 
     public async Task<Tenant?> FindTenantByDomainAsync(string domain)
     {
-        domain = domain.Trim().ToLowerInvariant();
+        domain = NormalizeDomain(domain);
         // Caché corto: el selector de tenant se consulta en cada inicio de sesión hosted.
         var key = $"tenant:domain:{domain}";
         var cached = await _cache.GetAsync<TenantCacheEntry>(key);
@@ -244,6 +245,9 @@ public class AuthService : IAuthService
 
     private static string NormalizeEmail(string email) =>
         email.Trim().ToLowerInvariant();
+
+    private static string NormalizeDomain(string domain) =>
+        domain.Trim().ToLowerInvariant();
 }
 
 /// <summary>

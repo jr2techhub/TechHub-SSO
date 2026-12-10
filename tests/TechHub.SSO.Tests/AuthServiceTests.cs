@@ -48,11 +48,22 @@ public class AuthServiceTests : IDisposable
     [Fact]
     public async Task Register_CreatesTenantAndAdminUser()
     {
-        var result = await _service.RegisterAsync("New@Example.COM", "Passw0rd!", "N", "E", "NewCo", "newco.example.com");
+        var result = await _service.RegisterAsync("New@Example.COM", "Passw0rd!", "N", "E", "NewCo", " NewCo.Example.COM ");
         Assert.True(result.Succeeded);
         Assert.Equal("new@example.com", result.User!.Email); // normalizado a minúsculas
+        Assert.Equal("newco.example.com", result.Tenant!.Domain);
         Assert.Equal(PlanType.Trial, result.Tenant!.PlanType);
         Assert.NotNull(result.Tenant.TrialEndDate);
+    }
+
+    [Fact]
+    public async Task FindTenantByDomain_NormalizesDomain()
+    {
+        var (tenant, _) = await SeedUserAsync();
+
+        var found = await _service.FindTenantByDomainAsync(" ACME.EXAMPLE.COM ");
+
+        Assert.Equal(tenant.Id, found!.Id);
     }
 
     [Fact]

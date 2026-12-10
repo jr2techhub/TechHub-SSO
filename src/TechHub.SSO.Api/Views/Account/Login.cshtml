@@ -4,30 +4,56 @@
     var returnUrlQuery = Model.ReturnUrl is null ? "" : "?returnurl=" + Uri.EscapeDataString(Model.ReturnUrl);
 }
 
-<h1>Iniciar sesión en TechHub</h1>
-<p class="sub">Autenticación centralizada del stack TechHub. Sus credenciales solo se envían a este servidor.</p>
+<h1>Bienvenido a TechHub</h1>
+<p class="sub">Inicie sesión una vez para acceder de forma segura a sus aplicaciones.</p>
 
 @if (ViewData["Error"] is string error)
 {
     <div class="error" role="alert">@error</div>
 }
 
-<form method="post" asp-action="Login" novalidate>
+<form method="post" asp-action="Login">
     @Html.AntiForgeryToken()
-    <input type="hidden" asp-for="TenantId" />
     <input type="hidden" asp-for="ReturnUrl" />
+
+    <label asp-for="Domain">Dominio de su organización</label>
+    <input type="text" asp-for="Domain" autocomplete="off" autocapitalize="none"
+           spellcheck="false" required maxlength="100" placeholder="miempresa.com" autofocus
+           aria-describedby="domainHint" />
+    <p class="hint" id="domainHint">Escríbalo sin https:// ni rutas adicionales.</p>
+    <span class="field-error">@Html.ValidationMessageFor(m => m.Domain)</span>
 
     <label for="Email">Email</label>
     <input type="email" id="Email" name="Email" value="@Model.Email" autocomplete="username"
-           required maxlength="256" placeholder="usted@miempresa.com" autofocus />
+           required maxlength="256" placeholder="usted@miempresa.com" />
     <span class="field-error">@Html.ValidationMessageFor(m => m.Email)</span>
 
     <label for="Password">Contraseña</label>
-    <input type="password" id="Password" name="Password" autocomplete="current-password"
-           required maxlength="128" placeholder="••••••••" />
+    <div class="password-field">
+        <input type="password" id="Password" name="Password" autocomplete="current-password"
+               required maxlength="128" placeholder="Contraseña" />
+        <button class="password-toggle" type="button" data-password-toggle
+                aria-label="Mostrar contraseña" aria-pressed="false">Mostrar</button>
+    </div>
     <span class="field-error">@Html.ValidationMessageFor(m => m.Password)</span>
 
-    <button type="submit">Entrar</button>
+    <button class="submit-button" type="submit">Iniciar sesión</button>
 </form>
 
 <p class="switch">¿No tiene cuenta? <a href="@($"/account/register{returnUrlQuery}")">Crear organización</a></p>
+
+<script>
+    (function () {
+        var password = document.getElementById('Password');
+        var toggle = document.querySelector('[data-password-toggle]');
+        if (!password || !toggle) return;
+
+        toggle.addEventListener('click', function () {
+            var showPassword = password.type === 'password';
+            password.type = showPassword ? 'text' : 'password';
+            toggle.textContent = showPassword ? 'Ocultar' : 'Mostrar';
+            toggle.setAttribute('aria-label', showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña');
+            toggle.setAttribute('aria-pressed', showPassword ? 'true' : 'false');
+        });
+    })();
+</script>
