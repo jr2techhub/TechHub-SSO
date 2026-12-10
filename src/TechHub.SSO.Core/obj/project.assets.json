@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "targets": {
     "net9.0": {}
   },
@@ -8,19 +8,19 @@
     "net9.0": []
   },
   "packageFolders": {
-    "/root/.nuget/packages/": {}
+    "C:\\Users\\manuel.jimenez\\.nuget\\packages\\": {}
   },
   "project": {
     "version": "1.0.0",
     "restore": {
-      "projectUniqueName": "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj",
+      "projectUniqueName": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj",
       "projectName": "TechHub.SSO.Core",
-      "projectPath": "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj",
-      "packagesPath": "/root/.nuget/packages/",
-      "outputPath": "/workspace/src/TechHub.SSO.Core/obj/",
+      "projectPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj",
+      "packagesPath": "C:\\Users\\manuel.jimenez\\.nuget\\packages\\",
+      "outputPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\obj\\",
       "projectStyle": "PackageReference",
       "configFilePaths": [
-        "/root/.nuget/NuGet/NuGet.Config"
+        "C:\\Users\\manuel.jimenez\\AppData\\Roaming\\NuGet\\NuGet.Config"
       ],
       "originalTargetFrameworks": [
         "net9.0"
@@ -30,6 +30,7 @@
       },
       "frameworks": {
         "net9.0": {
+          "framework": "net9.0",
           "targetAlias": "net9.0",
           "projectReferences": {}
         }
@@ -44,10 +45,11 @@
         "auditLevel": "low",
         "auditMode": "direct"
       },
-      "SdkAnalysisLevel": "9.0.300"
+      "SdkAnalysisLevel": "10.0.400"
     },
     "frameworks": {
       "net9.0": {
+        "framework": "net9.0",
         "targetAlias": "net9.0",
         "imports": [
           "net461",
@@ -65,7 +67,7 @@
             "privateAssets": "all"
           }
         },
-        "runtimeIdentifierGraphPath": "/usr/local/dotnet/sdk/9.0.318/PortableRuntimeIdentifierGraph.json"
+        "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.405/PortableRuntimeIdentifierGraph.json"
       }
     }
   }

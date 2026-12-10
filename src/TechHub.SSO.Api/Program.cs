@@ -22,6 +22,7 @@ builder.Services.AddOpenIddict()
     .AddServer(options =>
     {
         options.AllowAuthorizationCodeFlow()
+               .RequireProofKeyForCodeExchange()
                .AllowRefreshTokenFlow()
                .AllowClientCredentialsFlow();
 
@@ -51,18 +52,25 @@ builder.Services.AddOpenIddict()
 #else
         // Producción: certificados reales desde disco/almacén, NO efímeros
         // (los efímeros invalidan todos los tokens emitidos en cada reinicio).
-        var certPath = builder.Configuration["OpenIddict:SigningCertificate:Path"];
-        var certPassword = builder.Configuration["OpenIddict:SigningCertificate:Password"];
-        if (!string.IsNullOrEmpty(certPath))
-        {
-            options.AddSigningCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
-                certPath, certPassword));
-        }
-        else
+        var signingCertificatePath = builder.Configuration["OpenIddict:SigningCertificate:Path"];
+        var signingKeyPath = builder.Configuration["OpenIddict:SigningCertificate:KeyPath"];
+        var encryptionCertificatePath = builder.Configuration["OpenIddict:EncryptionCertificate:Path"];
+        var encryptionKeyPath = builder.Configuration["OpenIddict:EncryptionCertificate:KeyPath"];
+        if (string.IsNullOrWhiteSpace(signingCertificatePath) ||
+            string.IsNullOrWhiteSpace(signingKeyPath) ||
+            string.IsNullOrWhiteSpace(encryptionCertificatePath) ||
+            string.IsNullOrWhiteSpace(encryptionKeyPath))
         {
             throw new InvalidOperationException(
-                "Falta OpenIddict:SigningCertificate:Path. No usar certificados efímeros en producción.");
+                "Configure los certificados PEM de firma y cifrado de OpenIddict (Path y KeyPath) antes de iniciar en producción.");
         }
+
+        options.AddSigningCertificate(
+            System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
+                signingCertificatePath, signingKeyPath));
+        options.AddEncryptionCertificate(
+            System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
+                encryptionCertificatePath, encryptionKeyPath));
 #endif
     })
     .AddValidation(options =>

@@ -41,28 +41,12 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
-    [EnableRateLimiting("auth")]
-    public async Task<IActionResult> Login([FromBody] LoginRequest request)
+    [Obsolete("Use el flujo OpenID Connect con authorization code y PKCE.")]
+    public IActionResult Login()
     {
-        // Validación de credenciales scoped por tenant (multi-tenancy real).
-        // La emisión de tokens OAuth se realiza vía POST /connect/token (OpenIddict).
-        var result = await _authService.ValidateCredentialsAsync(
-            request.Email, request.TenantId, request.Password);
-
-        if (!result.Succeeded)
+        return StatusCode(StatusCodes.Status410Gone, new
         {
-            // Mensaje genérico: no revelar si el usuario existe (anti-enumeración).
-            return Unauthorized(new { message = "Credenciales inválidas o acceso no permitido" });
-        }
-
-        var tenant = result.Tenant!;
-        return Ok(new
-        {
-            message = "Login exitoso",
-            email = result.User!.Email,
-            tenantId = tenant.Id,
-            isTrial = tenant.PlanType == PlanType.Trial,
-            trialEndsAt = tenant.TrialEndDate
+            message = "El login directo por API fue retirado. Use OpenID Connect en /connect/authorize."
         });
     }
 

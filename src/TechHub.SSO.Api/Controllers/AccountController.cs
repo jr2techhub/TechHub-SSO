@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
 using TechHub.SSO.Api.Models;
 using TechHub.SSO.Api.Services;
@@ -25,10 +26,10 @@ public class AccountController : Controller
 
     /// <summary>GET /account/login?returnurl=/connect/authorize?... — formulario hosted.</summary>
     [HttpGet("account/login")]
-    public IActionResult Login(string? returnurl, Guid? tenantId, string? error = null)
+    public IActionResult Login(string? returnurl, string? error = null)
     {
         // Solo se aceptan rutas locales como destino de retorno (anti open-redirect).
-        if (returnurl is not null && !IsLocalReturnUrl(returnurl))
+        if (returnurl is not null && !Url.IsLocalUrl(returnurl))
             returnurl = null;
 
         ViewData["Error"] = error switch
@@ -40,16 +41,17 @@ public class AccountController : Controller
             _ => null
         };
 
-        return View(new LoginViewModel { TenantId = tenantId ?? Guid.Empty, ReturnUrl = returnurl });
+        return View(new LoginViewModel { ReturnUrl = returnurl });
     }
 
     /// <summary>POST /account/login?returnurl=... — validación de credenciales + cookie de sesión SSO.</summary>
     [HttpPost("account/login")]
+    [EnableRateLimiting("auth")]
     [ValidateAntiForgeryToken] // Protegido por antiforgery: la página se sirve este servidor y la cookie SameSite=Lax viaja en el POST same-site.
     public async Task<IActionResult> Login(LoginViewModel model, string? returnurl = null)
     {
         returnurl ??= model.ReturnUrl;
-        if (returnurl is not null && !IsLocalReturnUrl(returnurl))
+        if (returnurl is not null && !Url.IsLocalUrl(returnurl))
             returnurl = null;
 
         if (!ModelState.IsValid)
@@ -59,7 +61,17 @@ public class AccountController : Controller
             return View(model);
         }
 
-        var result = await _authService.ValidateCredentialsAsync(model.Email, model.TenantId, model.Password);
+        var selectedTenant = await _authService.FindTenantByDomainAsync(model.Domain);
+        if (selectedTenant is null)
+        {
+            ViewData["Error"] = "Dominio, credenciales o acceso no válidos.";
+            model.Password = string.Empty;
+            model.ReturnUrl = returnurl;
+            return View(model);
+        }
+
+        model.Domain = selectedTenant.Domain;
+        var result = await _authService.ValidateCredentialsAsync(model.Email, selectedTenant.Id, model.Password);
         if (!result.Succeeded)
         {
             // Re-render hosted del formulario con mensaje genérico (no revela existencia de usuario).
@@ -68,7 +80,7 @@ public class AccountController : Controller
                 AuthOutcome.LockedOut => "Cuenta bloqueada temporalmente por intentos fallidos. Inténtelo de nuevo en unos minutos.",
                 AuthOutcome.TrialExpired => "El período de prueba de este tenant ha expirado. Contacte a su administrador.",
                 AuthOutcome.TenantDisabled => "Este tenant está desactivado.",
-                _ => "Credenciales inválidas o acceso no permitido."
+                _ => "Dominio, credenciales o acceso no válidos."
             };
             model.Password = string.Empty;
             model.ReturnUrl = returnurl;
@@ -108,7 +120,7 @@ public class AccountController : Controller
     [HttpGet("account/register")]
     public IActionResult Register(string? returnurl, string? error = null)
     {
-        if (returnurl is not null && !IsLocalReturnUrl(returnurl))
+        if (returnurl is not null && !Url.IsLocalUrl(returnurl))
             returnurl = null;
 
         ViewData["Error"] = error switch
@@ -126,7 +138,7 @@ public class AccountController : Controller
     public async Task<IActionResult> Register(RegisterViewModel model, string? returnurl = null)
     {
         returnurl ??= model.ReturnUrl;
-        if (returnurl is not null && !IsLocalReturnUrl(returnurl))
+        if (returnurl is not null && !Url.IsLocalUrl(returnurl))
             returnurl = null;
 
         if (!ModelState.IsValid)
@@ -182,7 +194,4 @@ public class AccountController : Controller
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         return Json(new { message = "Sesión cerrada" });
     }
-
-    private static bool IsLocalReturnUrl(string url) =>
-        url.StartsWith('/') && !url.StartsWith("//") && !url.StartsWith("/\\");
 }

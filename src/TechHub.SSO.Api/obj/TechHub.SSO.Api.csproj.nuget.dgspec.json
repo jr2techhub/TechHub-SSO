@@ -1,20 +1,20 @@
 {
   "format": 1,
   "restore": {
-    "/workspace/src/TechHub.SSO.Api/TechHub.SSO.Api.csproj": {}
+    "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Api\\TechHub.SSO.Api.csproj": {}
   },
   "projects": {
-    "/workspace/src/TechHub.SSO.Api/TechHub.SSO.Api.csproj": {
+    "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Api\\TechHub.SSO.Api.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/workspace/src/TechHub.SSO.Api/TechHub.SSO.Api.csproj",
+        "projectUniqueName": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Api\\TechHub.SSO.Api.csproj",
         "projectName": "TechHub.SSO.Api",
-        "projectPath": "/workspace/src/TechHub.SSO.Api/TechHub.SSO.Api.csproj",
-        "packagesPath": "/root/.nuget/packages/",
-        "outputPath": "/workspace/src/TechHub.SSO.Api/obj/",
+        "projectPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Api\\TechHub.SSO.Api.csproj",
+        "packagesPath": "C:\\Users\\manuel.jimenez\\.nuget\\packages\\",
+        "outputPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Api\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "/root/.nuget/NuGet/NuGet.Config"
+          "C:\\Users\\manuel.jimenez\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net9.0"
@@ -24,10 +24,11 @@
         },
         "frameworks": {
           "net9.0": {
+            "framework": "net9.0",
             "targetAlias": "net9.0",
             "projectReferences": {
-              "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj": {
-                "projectPath": "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj"
+              "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj": {
+                "projectPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj"
               }
             }
           }
@@ -42,10 +43,11 @@
           "auditLevel": "low",
           "auditMode": "direct"
         },
-        "SdkAnalysisLevel": "9.0.300"
+        "SdkAnalysisLevel": "10.0.400"
       },
       "frameworks": {
         "net9.0": {
+          "framework": "net9.0",
           "targetAlias": "net9.0",
           "dependencies": {
             "Microsoft.EntityFrameworkCore.Design": {
@@ -102,21 +104,21 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "/usr/local/dotnet/sdk/9.0.318/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.405/PortableRuntimeIdentifierGraph.json"
         }
       }
     },
-    "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj": {
+    "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj": {
       "version": "1.0.0",
       "restore": {
-        "projectUniqueName": "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj",
+        "projectUniqueName": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj",
         "projectName": "TechHub.SSO.Core",
-        "projectPath": "/workspace/src/TechHub.SSO.Core/TechHub.SSO.Core.csproj",
-        "packagesPath": "/root/.nuget/packages/",
-        "outputPath": "/workspace/src/TechHub.SSO.Core/obj/",
+        "projectPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\TechHub.SSO.Core.csproj",
+        "packagesPath": "C:\\Users\\manuel.jimenez\\.nuget\\packages\\",
+        "outputPath": "C:\\workpace\\Proyectos\\mios\\sso\\TechHub-SSO\\src\\TechHub.SSO.Core\\obj\\",
         "projectStyle": "PackageReference",
         "configFilePaths": [
-          "/root/.nuget/NuGet/NuGet.Config"
+          "C:\\Users\\manuel.jimenez\\AppData\\Roaming\\NuGet\\NuGet.Config"
         ],
         "originalTargetFrameworks": [
           "net9.0"
@@ -126,6 +128,7 @@
         },
         "frameworks": {
           "net9.0": {
+            "framework": "net9.0",
             "targetAlias": "net9.0",
             "projectReferences": {}
           }
@@ -140,10 +143,11 @@
           "auditLevel": "low",
           "auditMode": "direct"
         },
-        "SdkAnalysisLevel": "9.0.300"
+        "SdkAnalysisLevel": "10.0.400"
       },
       "frameworks": {
         "net9.0": {
+          "framework": "net9.0",
           "targetAlias": "net9.0",
           "imports": [
             "net461",
@@ -161,7 +165,7 @@
               "privateAssets": "all"
             }
           },
-          "runtimeIdentifierGraphPath": "/usr/local/dotnet/sdk/9.0.318/PortableRuntimeIdentifierGraph.json"
+          "runtimeIdentifierGraphPath": "C:\\Program Files\\dotnet\\sdk\\10.0.405/PortableRuntimeIdentifierGraph.json"
         }
       }
     }
