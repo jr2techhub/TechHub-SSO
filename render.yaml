@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: jr2techhub-sso
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_URLS
+        value: http://+:8080
+      - key: DATABASE_URL
+        sync: false
+      - key: ERP_AUTHORITY
+        value: https://erp-lite-api-47t9.onrender.com

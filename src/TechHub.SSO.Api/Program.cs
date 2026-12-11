@@ -2,10 +2,28 @@ using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.HttpOverrides;
+using Npgsql;
+using System.Security.Cryptography.X509Certificates;
 using TechHub.SSO.Api.Data;
 using TechHub.SSO.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders =
+        ForwardedHeaders.XForwardedFor |
+        ForwardedHeaders.XForwardedProto;
+    options.KnownProxies.Clear();
+});
+
+var neonUrl = builder.Configuration["DATABASE_URL"] ?? builder.Configuration["NEON_DATABASE_URL"];
+if (!string.IsNullOrWhiteSpace(neonUrl))
+{
+    builder.Configuration["ConnectionStrings:DefaultConnection"] =
+        BuildNpgsqlConnectionString(neonUrl);
+}
 
 // ── Database ────────────────────────────────────────────────────────────────
 // Backend por defecto: PostgreSQL. MSSQL preparado mediante "Database:Provider": "SqlServer".
@@ -50,27 +68,21 @@ builder.Services.AddOpenIddict()
         options.AddDevelopmentEncryptionCertificate()
                .AddDevelopmentSigningCertificate();
 #else
-        // Producción: certificados reales desde disco/almacén, NO efímeros
-        // (los efímeros invalidan todos los tokens emitidos en cada reinicio).
-        var signingCertificatePath = builder.Configuration["OpenIddict:SigningCertificate:Path"];
-        var signingKeyPath = builder.Configuration["OpenIddict:SigningCertificate:KeyPath"];
-        var encryptionCertificatePath = builder.Configuration["OpenIddict:EncryptionCertificate:Path"];
-        var encryptionKeyPath = builder.Configuration["OpenIddict:EncryptionCertificate:KeyPath"];
-        if (string.IsNullOrWhiteSpace(signingCertificatePath) ||
-            string.IsNullOrWhiteSpace(signingKeyPath) ||
-            string.IsNullOrWhiteSpace(encryptionCertificatePath) ||
-            string.IsNullOrWhiteSpace(encryptionKeyPath))
+        var signingCertificate = builder.Configuration["OpenIddict:SigningCertificate:CertificatePem"];
+        var signingKey = builder.Configuration["OpenIddict:SigningCertificate:PrivateKeyPem"];
+        var encryptionCertificate = builder.Configuration["OpenIddict:EncryptionCertificate:CertificatePem"];
+        var encryptionKey = builder.Configuration["OpenIddict:EncryptionCertificate:PrivateKeyPem"];
+        if (string.IsNullOrWhiteSpace(signingCertificate) ||
+            string.IsNullOrWhiteSpace(signingKey) ||
+            string.IsNullOrWhiteSpace(encryptionCertificate) ||
+            string.IsNullOrWhiteSpace(encryptionKey))
         {
             throw new InvalidOperationException(
-                "Configure los certificados PEM de firma y cifrado de OpenIddict (Path y KeyPath) antes de iniciar en producción.");
+                "Configure los certificados PEM de firma y cifrado de OpenIddict antes de iniciar en producción.");
         }
 
-        options.AddSigningCertificate(
-            System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
-                signingCertificatePath, signingKeyPath));
-        options.AddEncryptionCertificate(
-            System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
-                encryptionCertificatePath, encryptionKeyPath));
+        options.AddSigningCertificate(X509Certificate2.CreateFromPem(signingCertificate, signingKey));
+        options.AddEncryptionCertificate(X509Certificate2.CreateFromPem(encryptionCertificate, encryptionKey));
 #endif
     })
     .AddValidation(options =>
@@ -152,6 +164,12 @@ builder.Services.AddRateLimiter(options =>
 var allowedOrigins = builder.Configuration
     .GetSection("Cors:AllowedOrigins")
     .Get<string[]>() ?? ["https://localhost:5001", "https://app.techhub.com"];
+var erpAuthority = builder.Configuration["ERP_AUTHORITY"];
+if (!string.IsNullOrWhiteSpace(erpAuthority) &&
+    !allowedOrigins.Contains(erpAuthority, StringComparer.OrdinalIgnoreCase))
+{
+    allowedOrigins = [.. allowedOrigins, erpAuthority];
+}
 
 builder.Services.AddCors(options =>
 {
@@ -164,6 +182,7 @@ builder.Services.AddCors(options =>
 });
 
 var app = builder.Build();
+app.UseForwardedHeaders();
 
 // ── Pipeline HTTP ────────────────────────────────────────────────────────────
 if (app.Environment.IsDevelopment())
@@ -178,9 +197,32 @@ app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapGet("/health", () => Results.Ok(new { status = "ok", database = "configured" }));
 
 // Seed de base de datos (migraciones + tenant demo + clientes OpenIddict)
 await SsoDbSeeder.SeedAsync(app.Services,
     app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SsoDbSeeder"));
 
 app.Run();
+
+static string BuildNpgsqlConnectionString(string databaseUrl)
+{
+    var uri = new Uri(databaseUrl);
+    var userInfo = Uri.UnescapeDataString(uri.UserInfo).Split(':', 2);
+    if (userInfo.Length != 2)
+        throw new InvalidOperationException("DATABASE_URL must include username and password.");
+
+    var database = uri.AbsolutePath.Trim('/');
+    if (string.IsNullOrWhiteSpace(database))
+        throw new InvalidOperationException("DATABASE_URL must include a database name.");
+
+    return new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.IsDefaultPort ? 5432 : uri.Port,
+        Database = database,
+        Username = userInfo[0],
+        Password = userInfo[1],
+        SslMode = SslMode.Require
+    }.ConnectionString;
+}

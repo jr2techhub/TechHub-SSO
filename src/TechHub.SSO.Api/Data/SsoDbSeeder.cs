@@ -135,21 +135,30 @@ public static class SsoDbSeeder
 
         if (await manager.FindByClientIdAsync("techhub-web") is null)
         {
+            var redirectUris = new List<string>
+            {
+                "https://localhost:5001/signin-oidc"
+            };
+            var logoutUris = new List<string>
+            {
+                "https://localhost:5001/signout-callback-oidc"
+            };
+
+            var erpAuthority = Environment.GetEnvironmentVariable("ERP_AUTHORITY");
+            if (!string.IsNullOrWhiteSpace(erpAuthority))
+            {
+                var baseUri = erpAuthority.TrimEnd('/');
+                redirectUris.Add($"{baseUri}/signin-oidc");
+                logoutUris.Add($"{baseUri}/signout-callback-oidc");
+            }
+
             // Cliente público SPA con flujo authorization code + PKCE.
-            await manager.CreateAsync(new OpenIddictApplicationDescriptor
+            var descriptor = new OpenIddictApplicationDescriptor
             {
                 ClientId = "techhub-web",
                 ConsentType = ConsentTypes.Implicit,
                 DisplayName = "TechHub Web Client",
                 ClientType = ClientTypes.Public,
-                RedirectUris =
-                {
-                    new Uri("https://localhost:5001/signin-oidc")
-                },
-                PostLogoutRedirectUris =
-                {
-                    new Uri("https://localhost:5001/signout-callback-oidc")
-                },
                 Permissions =
                 {
                     Permissions.Endpoints.Authorization,
@@ -163,7 +172,13 @@ public static class SsoDbSeeder
                     Permissions.Prefixes.Scope + "erp_access",
                     Permissions.Prefixes.Scope + "scraper_access"
                 }
-            });
+            };
+            foreach (var uri in redirectUris)
+                descriptor.RedirectUris.Add(new Uri(uri));
+            foreach (var uri in logoutUris)
+                descriptor.PostLogoutRedirectUris.Add(new Uri(uri));
+
+            await manager.CreateAsync(descriptor);
             logger.LogInformation("Aplicación OpenIddict 'techhub-web' creada.");
         }
 
