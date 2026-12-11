@@ -7,7 +7,6 @@ RUN dotnet restore "src/TechHub.SSO.Api/TechHub.SSO.Api.csproj"
 
 COPY . .
 RUN dotnet publish "src/TechHub.SSO.Api/TechHub.SSO.Api.csproj" \
-    --no-restore \
     --configuration Release \
     --output /app/publish
 
