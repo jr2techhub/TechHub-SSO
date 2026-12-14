@@ -156,6 +156,68 @@ public static class SsoDbSeeder
     {
         var manager = services.GetRequiredService<IOpenIddictApplicationManager>();
 
+        var publicClientRedirects = new List<string>
+        {
+            "http://127.0.0.1:5081/auth/login-callback"
+        };
+        var publicClientLogouts = new List<string>
+        {
+            "http://127.0.0.1:5081/"
+        };
+
+        var erpAuthorityForCreate = Environment.GetEnvironmentVariable("ERP_AUTHORITY");
+        if (!string.IsNullOrWhiteSpace(erpAuthorityForCreate))
+        {
+            var baseUri = erpAuthorityForCreate.TrimEnd('/');
+            publicClientRedirects.Add($"{baseUri}/auth/login-callback");
+            publicClientLogouts.Add(baseUri);
+        }
+
+        var webApp = await manager.FindByClientIdAsync("techhub-web");
+        if (webApp is not null)
+        {
+            var existingRedirects = (await manager.GetRedirectUrisAsync(webApp)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var existingLogouts = (await manager.GetPostLogoutRedirectUrisAsync(webApp)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var allRedirects = existingRedirects
+                .Concat(publicClientRedirects)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(uri => new Uri(uri));
+            var allLogouts = existingLogouts
+                .Concat(publicClientLogouts)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(uri => new Uri(uri));
+
+            var descriptor = new OpenIddictApplicationDescriptor
+            {
+                ClientId = "techhub-web",
+                ConsentType = ConsentTypes.Implicit,
+                DisplayName = "TechHub Web Client",
+                ClientType = ClientTypes.Public
+            };
+            foreach (var uri in allRedirects)
+                descriptor.RedirectUris.Add(uri);
+            foreach (var uri in allLogouts)
+                descriptor.PostLogoutRedirectUris.Add(uri);
+            foreach (var permission in new[]
+            {
+                Permissions.Endpoints.Authorization,
+                Permissions.Endpoints.Token,
+                Permissions.GrantTypes.AuthorizationCode,
+                Permissions.GrantTypes.RefreshToken,
+                Permissions.ResponseTypes.Code,
+                Permissions.Scopes.Email,
+                Permissions.Scopes.Profile,
+                Permissions.Scopes.Roles,
+                Permissions.Prefixes.Scope + "erp_access",
+                Permissions.Prefixes.Scope + "scraper_access"
+            })
+            {
+                descriptor.Permissions.Add(permission);
+            }
+
+            await manager.UpdateAsync(webApp, descriptor);
+        }
+
         if (await manager.FindByClientIdAsync("techhub-web") is null)
         {
             var redirectUris = new List<string>
