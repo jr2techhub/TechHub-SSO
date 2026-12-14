@@ -200,9 +200,17 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "ok", database = "configured" }));
 
-// Seed de base de datos (migraciones + tenant demo + clientes OpenIddict)
-await SsoDbSeeder.SeedAsync(app.Services,
-    app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SsoDbSeeder"));
+// Seed de base de datos y datos demo solo en desarrollo o staging explícito.
+var enableTestProfile = app.Environment.IsDevelopment()
+    || string.Equals(
+        app.Configuration["TEST_PROFILE"],
+        "true",
+        StringComparison.OrdinalIgnoreCase);
+if (enableTestProfile)
+{
+    await SsoDbSeeder.SeedAsync(app.Services,
+        app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("SsoDbSeeder"));
+}
 
 app.Run();
 

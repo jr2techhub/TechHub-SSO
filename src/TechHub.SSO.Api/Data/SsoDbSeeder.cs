@@ -64,12 +64,20 @@ public static class SsoDbSeeder
 
     private static async Task SeedTenantAsync(SsoDbContext context, ILogger logger)
     {
-        if (await context.Tenants.AnyAsync())
-            return;
-
-        var demoTenant = new Tenant
+        var tenantId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var demoTenant = await context.Tenants.FindAsync(tenantId);
+        if (demoTenant is not null)
         {
-            Id = Guid.NewGuid(),
+            demoTenant.IsActive = true;
+            demoTenant.TrialEndDate = DateTime.UtcNow.AddDays(7);
+            await context.SaveChangesAsync();
+            logger.LogInformation("Tenant demo existente activado: {Domain}", demoTenant.Domain);
+            return;
+        }
+
+        demoTenant = new Tenant
+        {
+            Id = tenantId,
             Name = "Demo Tenant",
             Domain = "demo.techhub.com",
             IsActive = true,
@@ -89,10 +97,8 @@ public static class SsoDbSeeder
     /// </summary>
     private static async Task SeedUsersAsync(SsoDbContext context, ILogger logger)
     {
-        if (await context.ApplicationUsers.AnyAsync())
-            return;
-
-        var tenant = await context.Tenants.FirstOrDefaultAsync();
+        var tenantId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var tenant = await context.Tenants.FindAsync(tenantId);
         if (tenant is null) return;
 
         var users = new[]
@@ -123,10 +129,27 @@ public static class SsoDbSeeder
             }
         };
 
-        context.ApplicationUsers.AddRange(users);
+        var missingUsers = new List<ApplicationUser>();
+        foreach (var user in users)
+        {
+            var exists = await context.ApplicationUsers.AnyAsync(
+                u => u.Email == user.Email && u.TenantId == tenant.Id);
+            if (!exists)
+            {
+                missingUsers.Add(user);
+            }
+        }
+
+        if (missingUsers.Count == 0)
+        {
+            logger.LogInformation("Usuarios de prueba ya existen para el tenant demo");
+            return;
+        }
+
+        context.ApplicationUsers.AddRange(missingUsers);
         await context.SaveChangesAsync();
         logger.LogInformation("Usuarios de prueba sembrados: {Emails}",
-            string.Join(", ", users.Select(u => u.Email)));
+            string.Join(", ", missingUsers.Select(u => u.Email)));
     }
 
     private static async Task SeedApplicationsAsync(IServiceProvider services, ILogger logger)
@@ -151,6 +174,13 @@ public static class SsoDbSeeder
                 redirectUris.Add($"{baseUri}/signin-oidc");
                 logoutUris.Add($"{baseUri}/signout-callback-oidc");
             }
+
+            var localClientUri = Environment.GetEnvironmentVariable("ERP_CLIENT_REDIRECT_URI")
+                ?? "http://127.0.0.1:5081/auth/login-callback";
+            var localLogoutUri = Environment.GetEnvironmentVariable("ERP_CLIENT_LOGOUT_URI")
+                ?? "http://127.0.0.1:5081/";
+            redirectUris.Add(localClientUri);
+            logoutUris.Add(localLogoutUri);
 
             // Cliente público SPA con flujo authorization code + PKCE.
             var descriptor = new OpenIddictApplicationDescriptor
